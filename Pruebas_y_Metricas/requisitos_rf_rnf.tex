@@ -1,0 +1,177 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish]{babel}
+\usepackage[margin=2cm]{geometry}
+\usepackage{longtable,array,amsmath}
+\usepackage{xcolor}
+\renewcommand{\arraystretch}{1.25}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash\small}p{#1}}
+
+\begin{document}
+
+%% =====================================================================
+%% 4.1 REQUISITOS FUNCIONALES
+%% =====================================================================
+\subsection*{Requisitos funcionales}
+
+\begin{longtable}{|P{1.2cm}|P{2.5cm}|P{4.6cm}|P{4.2cm}|P{2.2cm}|}
+\caption{Requisitos funcionales del sistema IoT (Device--Edge--Backend con gemelo digital)}\label{tab:rf}\\
+\hline
+\textbf{Código} & \textbf{Requisito} & \textbf{Especificación técnica} & \textbf{Métrica / criterio de aceptación} & \textbf{Estado actual}\\
+\hline\endfirsthead
+\hline
+\textbf{Código} & \textbf{Requisito} & \textbf{Especificación técnica} & \textbf{Métrica / criterio de aceptación} & \textbf{Estado actual}\\
+\hline\endhead
+\hline\endfoot
+RF-01 & Adquisición de datos de los sensores & Dos radares LD2410C conectados a ESP32 por UART a 256000 baudios (8N1). & Lectura de presencia, distancia y energía en ambos nodos; tasa de tramas válidas $\geq 95\,\%$ a 10 Hz. & Implementado; tasa de tramas por medir.\\
+\hline
+RF-02 & Procesamiento y validación de eventos en el dispositivo & Filtro de Kalman (distancia y velocidad) y máquina de estados (\texttt{ESPERA\_PASO}, \texttt{BLOQUEO\_OCUPADO}): distancia 25--200 cm, energía $\geq 40$, 3 iteraciones para confirmar y 10 para rearmar. & Un solo evento por cruce; sin eventos repetidos mientras la persona permanece frente al sensor. & Implementado.\\
+\hline
+RF-03 & Transmisión de eventos por MQTT & Mensajes JSON al broker HiveMQ en \texttt{lab/aforo/entrada} y \texttt{lab/aforo/salida} con \texttt{node\_id}, \texttt{seq}, \texttt{timestamp}, \texttt{presence}, \texttt{distance}, \texttt{energy} y \texttt{event\_type}. & Pérdida de mensajes $\leq 1\,\%$ calculada con \texttt{seq}. & Medido: $78{,}89\,\%$ (entrada) y $0{,}20\,\%$ (salida).\\
+\hline
+RF-04 & Actualización automática del aforo en el Edge & Función JavaScript en Node-RED: $+1$ por entrada, $-1$ por salida, sin valores negativos; las salidas con aforo 0 se registran como anomalía. & Error de aforo $\leq 1$ persona respecto al conteo manual. & Verificado ($1{,}7\,\%$ error; 647 anomalías en historial).\\
+\hline
+RF-05 & Deduplicación e idempotencia & Identificador \texttt{event\_id = node\_id-seq-timestamp}; el Edge rechaza identificadores repetidos (últimos 500) y Atlas recibe con \emph{upsert} por \texttt{\_id}. & 0 duplicados aceptados al republicar el mismo mensaje. & Verificado (Exp.~E: 0 duplicados en 10 envíos).\\
+\hline
+RF-06 & Persistencia del estado en el Edge & Contexto persistente en archivo: aforo, historial (hasta 5000 eventos), totales, gemelo digital y comandos. & Tras reiniciar Node-RED el aforo y el twin se restauran sin pérdida de información. & Verificado ($100\,\%$ en 3 reinicios).\\
+\hline
+RF-07 & Almacenamiento en la nube & MongoDB Atlas, base \texttt{AFORO}: colecciones \texttt{registros} (eventos), \texttt{twin} (estado) y \texttt{agregados} (1 min). & Todo evento aceptado por el Edge existe en \texttt{registros}. & Implementado.\\
+\hline
+RF-08 & Resiliencia \emph{store-and-forward} & Buffer persistente ante falla de Atlas (real o simulada), monitor de la nube (estado del nodo, errores y ping), reenvío cada 10 s y reconciliación desde el historial del Edge. & 100\,\% de los eventos recuperados tras un corte de 2 min. & Verificado (Exp.~C: $100\,\%$ recuperados).\\
+\hline
+RF-09 & Agregación de datos en el Edge & Ventanas de 1 min por minuto del evento (entradas, salidas, aforo final y máximo, bytes); modo ``solo agregados'' hacia la nube. & Reducción de tráfico medible $R_{tr\acute{a}fico}$. & Verificado (Exp.~A: $R = 74{,}4\,\%$).\\
+\hline
+RF-10 & Detección de ráfagas sospechosas & Más de 15 eventos de un mismo nodo en 30 s se marcan como sospechosos; opción de descartarlos del conteo. & Eventos marcados en el CSV y en el twin; descarte solo cuando se activa. & Verificado (1992 sospechosos; 1514 descartados).\\
+\hline
+RF-11 & Gemelo digital: estado y sincronización & Documento \texttt{LAB\_TELECO} con \texttt{reported\_state}, \texttt{desired\_state} y \texttt{sync\_status} (\texttt{IN\_SYNC}, \texttt{PENDING}, \texttt{BUFFERING}). & El twin refleja el aforo físico y el estado de sincronización es coherente con la nube. & Implementado.\\
+\hline
+RF-12 & Comandos hacia el twin & Reinicio del aforo (conserva el historial) y capacidad máxima, desde el dashboard y desde Unity (\texttt{POST /api/twin/cmd}). & Comando aplicado en el Edge y confirmado en Atlas; $T_{apply}$ y $T_{conv}$ registrados. & Verificado (Exp.~D: mediana $0{,}30$ s).\\
+\hline
+RF-13 & Visualización del sistema & Dashboard de Node-RED (ocupación, porcentaje, gráfica, telemetría y twin) y gemelo 3D en Unity (personas, radares, nube, 5 vistas de cámara). & Indicadores actualizados $\leq 2$ s después del evento. & Implementado.\\
+\hline
+RF-14 & Alerta de aforo lleno & Regla en el Edge al alcanzar la capacidad: aviso en el dashboard y alerta visual en Unity. & Alerta emitida al llegar a la capacidad máxima. & Verificado (Exp.~B: Edge $0{,}83$ s antes que nube).\\
+\hline
+RF-15 & Exportación de registros & CSV del Edge y Excel desde Atlas, con hora de Lima y columnas \texttt{sesion}, \texttt{event\_id}, \texttt{sospechoso}, \texttt{contado} y \texttt{anomalia}. & Archivo descargable con todos los registros disponibles. & Implementado y verificado (4413 registros).\\
+\hline
+RF-16 & Monitoreo local de los sensores & Interfaz Python/PyQt5 con gráficas de distancia y energía por puerto serial. & Visualización en vivo de ambos radares. & Implementado.\\
+\hline
+\end{longtable}
+
+%% =====================================================================
+%% 4.2 REQUISITOS NO FUNCIONALES
+%% =====================================================================
+\subsection*{Requisitos no funcionales}
+
+\begin{longtable}{|P{1.3cm}|P{2.5cm}|P{4.4cm}|P{4.3cm}|P{2.3cm}|}
+\caption{Requisitos no funcionales del sistema IoT}\label{tab:rnf}\\
+\hline
+\textbf{Código} & \textbf{Requisito} & \textbf{Especificación técnica} & \textbf{Métrica / meta (propuesta)} & \textbf{Estado actual}\\
+\hline\endfirsthead
+\hline
+\textbf{Código} & \textbf{Requisito} & \textbf{Especificación técnica} & \textbf{Métrica / meta (propuesta)} & \textbf{Estado actual}\\
+\hline\endhead
+\hline\endfoot
+RNF-01 & Precisión del conteo bidireccional & Calibración de los radares, filtro de Kalman y validación con máquina de estados. & Precisión, recall y $F_1 \geq 90\,\%$ en pruebas con cruces reales (3 velocidades, individual y en grupo). & Verificado ($F_1 = 95{,}8\,\%$ en 60 cruces).\\
+\hline
+RNF-02 & Latencia de comunicación & ESP32 $\rightarrow$ MQTT $\rightarrow$ Node-RED $\rightarrow$ Atlas. & Mediana $\leq 2$ s y p95 $\leq 3$ s con $\geq 200$ muestras (cota superior: el \emph{timestamp} del ESP32 tiene resolución de 1 s). & Medido ($n=3186$): mediana $1{,}36$ s; p95 $4{,}55$ s.\\
+\hline
+RNF-03 & Recuperación ante cortes & Reconexión Wi-Fi/MQTT en el ESP32; buffer y reenvío en el Edge ante falla de la nube. & 100\,\% de eventos recuperados y sincronización completa $\leq 30$ s tras restablecer la nube. & Verificado (Exp.~C: $100\,\%$ recuperados).\\
+\hline
+RNF-04 & Seguridad y privacidad & Detección por radar sin imágenes (privacidad por diseño); broker público sin autenticación ni TLS. & 100\,\% de mensajes falsos rechazados; actualmente 0\,\% (cualquier cliente puede publicar). & Limitación declarada; mejora: HiveMQ Cloud con TLS y credenciales.\\
+\hline
+RNF-05 & Disponibilidad y continuidad & Edge con contexto persistente; el sistema continúa si la nube no está disponible. & $A = (T_{total} - T_{ca\acute{i}da}) / T_{total} \geq 99\,\%$ en una prueba continua. & Verificado ($100{,}00\,\%$ en 60 min).\\
+\hline
+RNF-06 & Mantenibilidad y modularidad & Firmware dividido en adquisición, filtrado, validación y transmisión; flujo de Node-RED en bloques; parámetros (capacidad, umbral de ráfaga) como constantes o controles. & Cambiar un parámetro sin modificar la lógica del procesamiento. & Implementado.\\
+\hline
+RNF-07 & Eficiencia del tráfico hacia la nube & Modo ``solo agregados'' frente a modo ``crudo''. & $R_{tr\acute{a}fico} \geq 50\,\%$ con carga de $\geq 10$ eventos/min (bytes por evento procesado). & Verificado (Exp.~A: $R = 74{,}4\,\%$).\\
+\hline
+RNF-08 & Convergencia del gemelo digital & Comando $\rightarrow$ Edge $\rightarrow$ Atlas; confirmación por lectura de vuelta. & $T_{conv}$: mediana $\leq 3$ s y p95 $\leq 5$ s con $\geq 20$ comandos. & Verificado ($n=4$): mediana $0{,}30$ s; p95 $0{,}39$ s.\\
+\hline
+RNF-09 & Idempotencia & Identificador determinista y \emph{upsert} por \texttt{\_id}. & 0 duplicados aceptados al republicar 10 veces el mismo mensaje. & Verificado (Exp.~E: 0 duplicados).\\
+\hline
+RNF-10 & Durabilidad ante reinicio del Edge & Contexto persistente en archivo con volcado cada 2 s. & Aforo, totales y twin restaurados al 100\,\% tras reiniciar Node-RED. & Verificado ($100\,\%$ en 3 reinicios).\\
+\hline
+RNF-11 & Usabilidad del operador & Controles en el dashboard y en Unity. & El operador cambia la capacidad, reinicia el aforo y descarga registros sin modificar código. & Implementado.\\
+\hline
+\end{longtable}
+
+%% =====================================================================
+%% 4.3 PROTOCOLOS DE PRUEBA Y METRICAS
+%% =====================================================================
+\subsection*{Protocolos de prueba y cálculo de métricas}
+
+\begin{longtable}{|P{1.5cm}|P{5.2cm}|P{4.9cm}|P{3.6cm}|}
+\caption{Procedimiento y fórmula de cada métrica}\label{tab:protocolos}\\
+\hline
+\textbf{Prueba} & \textbf{Procedimiento} & \textbf{Métrica} & \textbf{Fuente de datos}\\
+\hline\endfirsthead
+\hline
+\textbf{Prueba} & \textbf{Procedimiento} & \textbf{Métrica} & \textbf{Fuente de datos}\\
+\hline\endhead
+\hline\endfoot
+RF-03 & Dejar ambos nodos publicando durante el experimento sin reiniciar los ESP32. & $P\acute{e}rdida = 1 - \dfrac{N_{recibidos}}{seq_{m\acute{a}x}-seq_{m\acute{n}}+1}$ por nodo y por tramo entre reinicios. & CSV (\texttt{secuencia}).\\
+\hline
+RNF-01 & 30 cruces por sentido y por velocidad (lenta, normal, rápida), individuales y en grupos de 2--3 personas, a 50--150 cm del radar; un compañero cuenta a mano en paralelo. & $P = \dfrac{TP}{TP+FP}$,\; $R = \dfrac{TP}{TP+FN}$,\; $F_1 = \dfrac{2PR}{P+R}$; error de aforo $|A_{auto}-A_{real}|$. & Conteo manual y CSV.\\
+\hline
+RNF-02 & Generar $\geq 200$ eventos reales y exportar el CSV del Edge. & $L_i = t_{servidor,i} - t_{ESP32,i}$; media, mediana, p95, p99 y máximo. & CSV (\texttt{hora\_servidor}, \texttt{event\_id}).\\
+\hline
+Exp.~A (RNF-07) & Operar 5 min en modo crudo y 5 min en modo ``solo agregados'' con la misma carga. & $R = 1 - \dfrac{B_{agr}/E_{agr}}{B_{crudo}/E_{crudo}}$ ($B$: bytes enviados a la nube; $E$: eventos procesados). & Documento \texttt{twin} (\texttt{nube\_stats}).\\
+\hline
+Exp.~B & Comparar la alerta de aforo lleno evaluada en el Edge con la evaluada tras consultar Atlas ($\geq 30$ muestras). & $\Delta t = t_{decisi\acute{o}n,nube} - t_{decisi\acute{o}n,Edge}$. & Registro de tiempos.\\
+\hline
+Exp.~C (RNF-03) & Activar ``Simular caída de la nube'' 2 min, generar unos 20 cruces, desactivar; repetir también con una caída real (bloquear la salida a Atlas). & $Recuperaci\acute{o}n = \dfrac{N_{Atlas}}{N_{generados}}$; tiempo hasta \texttt{IN\_SYNC}. & Atlas y dashboard.\\
+\hline
+Exp.~D (RNF-08) & Enviar 20 comandos de capacidad y reinicio desde el dashboard y desde Unity. & $T_{conv} = t_{reported=desired\,(Atlas)} - t_{comando}$. & Twin (\texttt{t\_conv\_ms}).\\
+\hline
+Exp.~E (RNF-09) & Publicar 10 veces el mismo JSON desde el cliente web de HiveMQ. & Duplicados aceptados (meta 0); contador de rechazados $=9$. & Aforo y twin.\\
+\hline
+RNF-05 & Prueba continua de 1 h (ideal 24 h) con los dos nodos encendidos. & $A = \dfrac{T_{total}-T_{ca\acute{i}da}}{T_{total}}$. & Registro del monitor de la nube.\\
+\hline
+RNF-10 & Reiniciar Node-RED con aforo distinto de cero. & Aforo, totales y twin antes y después (\%). & Dashboard.\\
+\hline
+RNF-04 & Publicar un JSON falso en \texttt{lab/aforo/entrada} desde el cliente web. & \% de mensajes falsos rechazados. & Aforo y CSV.\\
+\hline
+\end{longtable}
+
+%% =====================================================================
+%% 4.4 TABLA DE RESULTADOS
+%% =====================================================================
+\subsection*{Resultados experimentales}
+
+\begin{longtable}{|P{1.9cm}|P{3.8cm}|P{1.9cm}|P{2.3cm}|P{2.7cm}|P{1.7cm}|}
+\caption{Resultados experimentales obtenidos en las pruebas del sistema}\label{tab:resultados}\\
+\hline
+\textbf{Prueba} & \textbf{Métrica} & \textbf{Muestras} & \textbf{Resultado} & \textbf{Meta} & \textbf{Cumple}\\
+\hline\endfirsthead
+\hline
+\textbf{Prueba} & \textbf{Métrica} & \textbf{Muestras} & \textbf{Resultado} & \textbf{Meta} & \textbf{Cumple}\\
+\hline\endhead
+\hline\endfoot
+RF-03 & Pérdida de mensajes (entrada) & $2391$ & $78{,}89\,\%$ & $\leq 1\,\%$ & No\\
+\hline
+RF-03 & Pérdida de mensajes (salida) & $2022$ & $0{,}20\,\%$ & $\leq 1\,\%$ & Sí\\
+\hline
+RF-10 & Ráfagas detectadas ($>15$ ev./30 s) & $4413$ & $1992$ sosp. ($1514$ desc.) & Marcado y descarte activo & Sí\\
+\hline
+RNF-01 & Precisión / recall / $F_1$ & $60$ & $96{,}6$ / $95{,}0$ / $95{,}8\,\%$ & $\geq 90\,\%$ & Sí\\
+\hline
+RNF-02 & Latencia mediana / p95 (cota sup.) & $3186$ & $1{,}36$ s / $4{,}55$ s & $\leq 2$ s / $\leq 3$ s & No (p95)\\
+\hline
+Exp.~A & Reducción de tráfico $R$ & $50 / 50$ ev. & $74{,}4\,\%$ & $\geq 50\,\%$ & Sí\\
+\hline
+Exp.~B & Decisión Edge vs.\ nube & $4$ & $0{,}83$ s (p95: $0{,}90$ s) & $\text{Edge} < \text{Nube}$ & Sí ($n<30$)\\
+\hline
+Exp.~C & Eventos recuperados & $20$ & $100{,}0\,\%$ & $100\,\%$ & Sí\\
+\hline
+Exp.~D & $T_{conv}$ mediana / p95 & $4$ & $0{,}30$ s / $0{,}39$ s & $\leq 3$ s / $\leq 5$ s & Sí ($n<20$)\\
+\hline
+Exp.~E & Duplicados aceptados & $10$ pub. & $0$ & $0$ & Sí\\
+\hline
+RNF-05 & Disponibilidad & $60$ min & $100{,}00\,\%$ & $\geq 99\,\%$ & Sí\\
+\hline
+RNF-10 & Estado restaurado tras reinicio & $3$ rein. & $100\,\%$ & $100\,\%$ & Sí\\
+\hline
+\end{longtable}
+
+\end{document}
