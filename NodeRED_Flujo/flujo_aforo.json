@@ -1,0 +1,1252 @@
+[
+    {
+        "id": "d449180f0d758c81",
+        "type": "tab",
+        "label": "SOC Final UNSA",
+        "disabled": false,
+        "info": ""
+    },
+    {
+        "id": "9fa72882eb133efa",
+        "type": "mqtt in",
+        "z": "d449180f0d758c81",
+        "name": "HiveMQ Ingesta",
+        "topic": "lab/aforo/+",
+        "qos": "2",
+        "datatype": "auto-detect",
+        "broker": "9839a7b1d2c41d21",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 100,
+        "y": 240,
+        "wires": [
+            [
+                "de64e7accac6c4a9"
+            ]
+        ]
+    },
+    {
+        "id": "de64e7accac6c4a9",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Normalizar + event_id + Dedupe",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\n// 1. Parseo y validación\nconst bytes = (typeof msg.payload === 'string') ? msg.payload.length : JSON.stringify(msg.payload).length;\nlet p = msg.payload;\nif (typeof p === 'string') {\n    try { p = JSON.parse(p); } catch (e) { node.status({ fill: 'red', shape: 'ring', text: 'JSON inválido' }); return null; }\n}\nif (!p || typeof p !== 'object') return null;\n\n// Solo se aceptan los tópicos de los dos radares\nconst topic = msg.topic || '';\nif (!/^lab\\/aforo\\/(entrada|salida)$/.test(topic)) {\n    node.status({ fill: 'grey', shape: 'ring', text: 'tópico ignorado: ' + topic });\n    return null;\n}\n\nconst nodeId = p.node_id || ('ESP32_' + topic.split('/').pop());\nlet tipo = p.event_type || p.tipo_evento || (String(nodeId).toLowerCase().includes('entrada') ? 'entrada' : 'salida');\ntipo = String(tipo).toLowerCase();\nif (tipo !== 'entrada' && tipo !== 'salida') return null;\n\nconst seq  = p.seq !== undefined ? p.seq : (p.secuencia !== undefined ? p.secuencia : 0);\nconst tsEsp = p.timestamp !== undefined ? p.timestamp : null;\nconst dist = p.distance !== undefined ? p.distance : (p.distancia_cm !== undefined ? p.distancia_cm : 0);\nconst ener = p.energy !== undefined ? p.energy : (p.energia !== undefined ? p.energia : 0);\n\n// 2. Identificador determinista del evento (idempotencia)\nconst eventId = nodeId + '-' + seq + '-' + (tsEsp !== null ? tsEsp : 'nots');\n\n// 3. Deduplicación (los últimos 500 IDs se conservan en contexto persistente)\nlet vistos = G('ids_vistos', []);\nif (vistos.includes(eventId)) {\n    const d = G('duplicados', 0) + 1;\n    P('duplicados', d);\n    node.status({ fill: 'yellow', shape: 'ring', text: 'duplicado rechazado (' + d + ')' });\n    return null;\n}\nvistos.push(eventId);\nif (vistos.length > 500) vistos = vistos.slice(-500);\nP('ids_vistos', vistos);\n\nconst evento = {\n    event_id: eventId,\n    node_id: nodeId,\n    secuencia: seq,\n    tipo_evento: tipo,\n    distancia_cm: dist,\n    energia: ener,\n    presencia: p.presence !== undefined ? p.presence : true,\n    ts_esp: tsEsp,\n    ts_server: Date.now()\n};\nnode.status({ fill: 'green', shape: 'dot', text: nodeId + ' #' + seq });\n\nreturn [\n    { payload: { kind: 'evento', evento: evento, bytes: bytes }, topic: 'evento' },\n    { payload: { node_id: nodeId, seq: seq, timestamp: tsEsp, presence: evento.presencia, distance: dist, energy: ener } }\n];\n",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 340,
+        "y": 240,
+        "wires": [
+            [
+                "b5426654d025aa70",
+                "202b103727a9dfc0"
+            ],
+            [
+                "606b46420b0bfc6d"
+            ]
+        ]
+    },
+    {
+        "id": "202b103727a9dfc0",
+        "type": "debug",
+        "z": "d449180f0d758c81",
+        "name": "debug 1",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 600,
+        "y": 160,
+        "wires": []
+    },
+    {
+        "id": "606b46420b0bfc6d",
+        "type": "ui_template",
+        "z": "d449180f0d758c81",
+        "group": "cf22bb3dc5c0dadb",
+        "name": "Telemetria Edge HUD",
+        "order": 3,
+        "width": "0",
+        "height": "0",
+        "format": "<div style=\"background-color: #0b0f19; color: #e5e7eb; padding: 12px; border-radius: 6px; font-family: 'Courier New', Courier, monospace; font-size: 12px; line-height: 1.6; border: 1px solid #1f2937; box-shadow: inset 0 1px 3px rgba(0,0,0,0.5);\">\n  <div style=\"color: #9ca3af; font-weight: bold; border-bottom: 1px solid #374151; padding-bottom: 4px; margin-bottom: 6px; font-size: 11px; letter-spacing: 0.5px;\">\n    📡 TRAMA EN TIEMPO REAL (EDGE HUD)\n  </div>\n  <div ng-if=\"msg.payload && msg.payload.node_id\">\n    <div><span style=\"color: #9ca3af;\">ID de nodo:</span> <span style=\"color: #34d399; font-weight: bold;\">\" {{msg.payload.node_id}} \"</span></div>\n    <div><span style=\"color: #9ca3af;\">secuencia:</span> <span style=\"color: #60a5fa;\">{{msg.payload.seq}}</span></div>\n    <div><span style=\"color: #9ca3af;\">marca de tiempo:</span> <span style=\"color: #60a5fa;\">{{msg.payload.timestamp || msg.payload.seq}}</span></div>\n    <div><span style=\"color: #9ca3af;\">presencia:</span> <span style=\"color: #f472b6;\">{{msg.payload.presence !== undefined ? (msg.payload.presence ? 'verdadero' : 'falso') : 'verdadero'}}</span></div>\n    <div><span style=\"color: #9ca3af;\">distancia:</span> <span style=\"color: #60a5fa;\">{{msg.payload.distance}} cm</span></div>\n    <div><span style=\"color: #9ca3af;\">energía:</span> <span style=\"color: #60a5fa;\">{{msg.payload.energy}}</span></div>\n  </div>\n  <div ng-if=\"!msg.payload || !msg.payload.node_id\" style=\"color: #6b7280; font-style: italic; text-align: center; padding: 8px;\">\n    Esperando paquetes MQTT del ESP32...\n  </div>\n</div>",
+        "storeOutMessages": true,
+        "fwdInMessages": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 640,
+        "y": 240,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "b5426654d025aa70",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Engine Aforo + Twin (persistente)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\nconst hLima = (t) => new Date(t - 5 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 23);\nconst caidaNube = () => global.get('nube_caida') === true || global.get('nube_real_caida') === true;\n\nconst TWIN_ID = 'LAB_TELECO';\nconst MAX_HIST = 5000;\nconst RAFAGA_N = 15;       // eventos de un mismo nodo dentro de la ventana móvil que se consideran ráfaga sospechosa\nconst RAFAGA_MS = 30000;   // ventana móvil de 30 s\nconst p = msg.payload || {};\nconst ahora = Date.now();\nconst modoAgg = global.get('modo_agregado') === true;\nconst descartarRuido = global.get('rechazar_ruido') === true;\n\n// ---------- Estado persistente ----------\nlet aforo   = G('aforo_neto', 0);\nlet hist    = G('historial_csv', []);\nlet sesion  = G('sesion', 1);\nlet desired = G('desired_state', { capacidad_max: 40, reset_id: 0 });\nlet rep     = G('reported_state', { capacidad_max: desired.capacidad_max, reset_id: desired.reset_id, ultimo_reset_ts: null });\nlet tot     = Object.assign({ entradas: 0, salidas: 0, descartados: 0, sospechosos: 0, anomalias_salida_cero: 0 }, G('totales', {}));\nlet stats   = G('modo_stats', { crudo: { bytes: 0, eventos: 0 }, agregado: { bytes: 0, eventos: 0 } });\nlet nodos   = G('nodos_estado', {});\nlet ultimo  = G('ultimo_evento', null);\n\nlet regMongo = null, textoToast = null, enviarChart = true, latDecision = null;\n\nif (p.kind === 'cmd') {\n    // ---------- COMANDOS: desired_state; el Edge aplica y la NUBE confirma ----------\n    const tcmd = ahora;\n    let cambio = false;\n    if (p.cmd === 'reset') {\n        desired.reset_id = (desired.reset_id || 0) + 1;\n    } else if (p.cmd === 'capacidad') {\n        const v = Math.round(Number(p.value));\n        if (!(v >= 1 && v <= 500)) { node.warn('Capacidad inválida: ' + p.value); return null; }\n        desired.capacidad_max = v;\n    } else {\n        return null;\n    }\n    P('desired_state', desired);\n\n    if (rep.reset_id !== desired.reset_id) {\n        // Reinicia SOLO los indicadores. El historial y Atlas se conservan.\n        aforo = 0;\n        sesion += 1;\n        rep.reset_id = desired.reset_id;\n        rep.ultimo_reset_ts = ahora;\n        regMongo = {\n            event_id: 'RESET-' + desired.reset_id + '-' + ahora,\n            node_id: 'DASHBOARD', secuencia: desired.reset_id, tipo_evento: 'reset',\n            distancia_cm: 0, energia: 0, ts_server: ahora, hora_servidor: hLima(ahora),\n            aforo_resultante: 0, sesion: sesion\n        };\n        hist.push(regMongo);\n        textoToast = 'Aforo reiniciado a 0 · historial conservado (sesión ' + sesion + ')';\n        cambio = true;\n    }\n    if (rep.capacidad_max !== desired.capacidad_max) {\n        rep.capacidad_max = desired.capacidad_max;\n        textoToast = 'Capacidad máxima = ' + rep.capacidad_max;\n        cambio = true;\n    }\n    if (cambio) {\n        // T_apply = aplicado en el Edge. T_conv se mide cuando Atlas confirma (nodo \"Confirmar twin en nube\")\n        P('cmd_pend', { t: tcmd, cap: desired.capacidad_max, reset_id: desired.reset_id });\n        P('t_apply_ms', Date.now() - tcmd);\n        P('t_conv_ms', null);\n    }\n\n} else if (p.kind === 'evento') {\n    // ---------- EVENTOS DE LOS RADARES ----------\n    const e = p.evento;\n\n    // Detección de ráfagas por nodo (ventana móvil, solo en memoria)\n    const raf = global.get('rafaga') || {};\n    const arr = (raf[e.node_id] || []).filter(t => e.ts_server - t < RAFAGA_MS);\n    arr.push(e.ts_server);\n    raf[e.node_id] = arr;\n    global.set('rafaga', raf);\n    const sospechoso = arr.length > RAFAGA_N;\n    const descartar = sospechoso && descartarRuido;\n\n    e.sospechoso = sospechoso;\n    e.contado = !descartar;\n    e.anomalia = null;\n    if (sospechoso) tot.sospechosos++;\n\n    if (descartar) {\n        tot.descartados++;\n    } else if (e.tipo_evento === 'entrada') {\n        aforo++; tot.entradas++;\n    } else {\n        if (aforo === 0) { e.anomalia = 'salida_con_aforo_0'; tot.anomalias_salida_cero++; }\n        aforo = Math.max(0, aforo - 1); tot.salidas++;\n    }\n\n    e.aforo_resultante = aforo;\n    e.sesion = sesion;\n    e.hora_servidor = hLima(e.ts_server);\n    hist.push(e);\n    regMongo = e;\n\n    const prev = nodos[e.node_id] || {};\n    nodos[e.node_id] = {\n        ultimo_evento_ts: e.ts_server, seq: e.secuencia, distancia_cm: e.distancia_cm,\n        energia: e.energia, eventos_total: (prev.eventos_total || 0) + 1\n    };\n    ultimo = { node_id: e.node_id, tipo: e.tipo_evento, ts: e.ts_server };\n    stats[modoAgg ? 'agregado' : 'crudo'].eventos++;\n\n    // Ventanas de 1 minuto, indexadas por el minuto en que OCURRIÓ el evento\n    const vb = G('ventanas', {});\n    const mk = Math.floor(e.ts_server / 60000) * 60000;\n    const w = vb[mk] || { entradas: 0, salidas: 0, n: 0, descartados: 0, sospechosos: 0, max_aforo: 0, aforo_fin: 0, bytes_raw: 0, por_nodo: {} };\n    w.n++;\n    if (descartar) w.descartados++; else if (e.tipo_evento === 'entrada') w.entradas++; else w.salidas++;\n    if (sospechoso) w.sospechosos++;\n    w.max_aforo = Math.max(w.max_aforo, aforo);\n    w.aforo_fin = aforo;\n    w.bytes_raw += (p.bytes || 0);\n    w.por_nodo[e.node_id] = (w.por_nodo[e.node_id] || 0) + 1;\n    vb[mk] = w;\n    P('ventanas', vb);\n\n    textoToast = 'Evento en [' + String(e.node_id).toUpperCase() + '] | Distancia: ' + e.distancia_cm + ' cm | Aforo: ' + aforo + '/' + rep.capacidad_max;\n    if (e.anomalia) textoToast = '⚠ Salida con aforo 0 · ' + textoToast;\n    if (e.tipo_evento === 'entrada' && !descartar && aforo >= rep.capacidad_max) textoToast = '⚠ AFORO LLENO (' + aforo + '/' + rep.capacidad_max + ') · ' + textoToast;\n    if (arr.length === RAFAGA_N + 1) textoToast = '⚠ Ráfaga sospechosa en ' + e.node_id + (descartarRuido ? ' (se descartan los eventos)' : ' (solo se marcan)') + ' · ' + textoToast;\n    if (descartar) textoToast = 'Evento descartado por ráfaga · ' + e.node_id;\n    latDecision = Date.now() - e.ts_server;\n\n} else if (p.kind === 'refresh') {\n    enviarChart = false;\n} else {\n    return null;\n}\n\n// ---------- Persistencia ----------\nif (hist.length > MAX_HIST) hist = hist.slice(-MAX_HIST);\nP('aforo_neto', aforo);\nP('historial_csv', hist);\nP('sesion', sesion);\nP('reported_state', rep);\nP('totales', tot);\nP('modo_stats', stats);\nP('nodos_estado', nodos);\nP('ultimo_evento', ultimo);\n\n// ---------- Gemelo digital ----------\nconst cap = rep.capacidad_max;\nconst pct = Math.min(100, Math.round((aforo / cap) * 100));\nconst buffer = G('buffer_nube', []).length;\nconst caida = caidaNube();\nconst pendiente = (rep.reset_id !== desired.reset_id) || (rep.capacidad_max !== desired.capacidad_max) || (G('cmd_pend', null) !== null);\nconst sync = pendiente ? 'PENDING' : ((caida || buffer > 0) ? 'BUFFERING' : 'IN_SYNC');\n\nconst twin = {\n    twin_id: TWIN_ID,\n    reported_state: {\n        aforo: aforo, capacidad_max: cap, porcentaje: pct, sesion: sesion,\n        reset_id: rep.reset_id, ultimo_reset_ts: rep.ultimo_reset_ts,\n        total_entradas: tot.entradas, total_salidas: tot.salidas,\n        eventos_sospechosos: tot.sospechosos, eventos_descartados: tot.descartados,\n        anomalias_salida_cero: tot.anomalias_salida_cero,\n        duplicados_rechazados: G('duplicados', 0),\n        buffer_nube: buffer, nube_caida: caida,\n        modo_nube: modoAgg ? 'agregado' : 'crudo', descartar_ruido: descartarRuido, nube_stats: stats,\n        nodos: nodos, ultimo_evento: ultimo,\n        alerta: aforo >= cap ? 'AFORO_LLENO' : null,\n        lat_decision_ms: latDecision\n    },\n    desired_state: { capacidad_max: desired.capacidad_max, reset_id: desired.reset_id },\n    sync_status: sync,\n    t_apply_ms: G('t_apply_ms', null),\n    t_conv_ms: G('t_conv_ms', null),\n    actualizado_ts: ahora\n};\n\nnode.status({ fill: sync === 'IN_SYNC' ? 'green' : 'yellow', shape: 'dot', text: 'Aforo ' + aforo + '/' + cap + ' · ' + sync });\n\nconst clon = (o) => JSON.parse(JSON.stringify(o));\n// En modo \"solo agregados\" los eventos crudos no se envían a Atlas (se conservan en el Edge); los resets sí.\nconst enviarReg = regMongo && (!modoAgg || regMongo.tipo_evento === 'reset');\nreturn [\n    { payload: aforo, cap: cap },\n    { payload: pct },\n    enviarChart ? { payload: aforo } : null,\n    textoToast ? { payload: textoToast, topic: 'CONTROL DE AFORO' } : null,\n    { payload: clon(twin) },\n    enviarReg ? { collection: 'registros', query: { _id: regMongo.event_id }, payload: { $set: clon(regMongo) } } : null,\n    { collection: 'twin', query: { _id: TWIN_ID }, payload: { $set: clon(twin) } },\n    { payload: cap }\n];\n",
+        "outputs": 8,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 620,
+        "y": 360,
+        "wires": [
+            [
+                "69483941c270170b"
+            ],
+            [
+                "e8ec908f3d28992c"
+            ],
+            [
+                "9af0d84cc0ec1475"
+            ],
+            [
+                "0e0a2fdd9c331d6a"
+            ],
+            [
+                "23429e028f0140d5"
+            ],
+            [
+                "89dcb918fb95ec85"
+            ],
+            [
+                "89dcb918fb95ec85"
+            ],
+            [
+                "f10f043a538249d5"
+            ]
+        ]
+    },
+    {
+        "id": "69483941c270170b",
+        "type": "ui_template",
+        "z": "d449180f0d758c81",
+        "group": "cf22bb3dc5c0dadb",
+        "name": "Ocupación en Sala",
+        "order": 1,
+        "width": "4",
+        "height": "5",
+        "format": "<div style=\"text-align: center; font-family: Roboto, sans-serif; padding-top: 14px; padding-bottom: 4px;\">\n    <div style=\"font-size: 12px; font-weight: bold; letter-spacing: 1px; color: #bbbbbb; text-transform: uppercase; margin-bottom: 6px;\">\n        Ocupación en Sala\n    </div>\n    <div style=\"font-size: 38px; font-weight: bold; color: #00bcd4; line-height: 1.1;\">\n        {{msg.payload || 0}} <span style=\"font-size: 18px; color: #888888; font-weight: normal;\">/ {{msg.cap || 40}}</span>\n    </div>\n    <div style=\"margin-top: 8px;\">\n        <span style=\"background-color: #e0f7fa; color: #00838f; font-size: 10px; font-weight: bold; padding: 3px 10px; border-radius: 10px; display: inline-block;\">\n      MONITOREO ACTIVO\n    </span>\n    </div>\n</div>",
+        "storeOutMessages": true,
+        "fwdInMessages": true,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 910,
+        "y": 240,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "e8ec908f3d28992c",
+        "type": "ui_gauge",
+        "z": "d449180f0d758c81",
+        "name": "% de Capacidad",
+        "group": "cf22bb3dc5c0dadb",
+        "order": 2,
+        "width": "4",
+        "height": "5",
+        "gtype": "gage",
+        "title": "Capacidad Aula",
+        "label": "%",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "100",
+        "colors": [
+            "#00b500",
+            "#e6e600",
+            "#ca3838"
+        ],
+        "seg1": "",
+        "seg2": "",
+        "diff": false,
+        "className": "",
+        "x": 900,
+        "y": 320,
+        "wires": []
+    },
+    {
+        "id": "9af0d84cc0ec1475",
+        "type": "ui_chart",
+        "z": "d449180f0d758c81",
+        "name": "Gráfica Temporal",
+        "group": "c5a34291fd6253ff",
+        "order": 3,
+        "width": "15",
+        "height": "11",
+        "label": "Aforo en Tiempo Real",
+        "chartType": "line",
+        "legend": "true",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "",
+        "dot": false,
+        "ymin": "",
+        "ymax": "",
+        "removeOlder": 1,
+        "removeOlderPoints": "",
+        "removeOlderUnit": "3600",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#1f77b4",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000",
+            "#000000"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 900,
+        "y": 360,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "0e0a2fdd9c331d6a",
+        "type": "ui_toast",
+        "z": "d449180f0d758c81",
+        "position": "top right",
+        "displayTime": "3",
+        "highlight": "",
+        "sendall": true,
+        "outputs": 0,
+        "ok": "OK",
+        "cancel": "",
+        "raw": false,
+        "className": "",
+        "topic": "",
+        "name": "Alerta Push",
+        "x": 900,
+        "y": 400,
+        "wires": []
+    },
+    {
+        "id": "23429e028f0140d5",
+        "type": "ui_template",
+        "z": "d449180f0d758c81",
+        "group": "cc2f82afce356e2c",
+        "name": "Gemelo Digital SVG",
+        "order": 1,
+        "width": "8",
+        "height": "8",
+        "format": "<style>\n.tw-card{font-family:Roboto,Arial,sans-serif;}\n.tw-badge{display:inline-block;padding:2px 10px;border-radius:10px;font-size:11px;font-weight:bold;color:#fff;}\n.tw-kpis{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:#78909c;margin-top:4px;}\n.tw-kpis b{color:#455a64;}\n</style>\n<div class=\"tw-card\">\n  <div style=\"display:flex;justify-content:space-between;align-items:center;\">\n    <span style=\"font-size:12px;font-weight:bold;letter-spacing:1px;color:#78909c;\">GEMELO DIGITAL · {{tw.twin_id || 'LAB_TELECO'}}</span>\n    <span class=\"tw-badge\" ng-style=\"{'background': syncCol()}\">{{tw ? tw.sync_status : 'ESPERANDO'}}</span>\n  </div>\n  <svg viewBox=\"0 0 400 250\" style=\"width:100%;height:auto;display:block;\">\n    <rect x=\"10\" y=\"10\" width=\"380\" height=\"230\" rx=\"6\" fill=\"#eceff1\" stroke=\"#78909c\" stroke-width=\"4\"/>\n    <rect x=\"160\" y=\"236\" width=\"80\" height=\"8\" fill=\"#fafafa\"/>\n    <text x=\"200\" y=\"228\" text-anchor=\"middle\" font-size=\"9\" fill=\"#90a4ae\">PUERTA</text>\n    <text x=\"200\" y=\"30\" text-anchor=\"middle\" font-size=\"11\" fill=\"#78909c\">LAB. TELECOMUNICACIONES · UNSA</text>\n\n    <circle cx=\"200\" cy=\"100\" r=\"58\" fill=\"#ffffff\" ng-attr-stroke=\"{{col()}}\" stroke-width=\"8\"/>\n    <text x=\"200\" y=\"110\" text-anchor=\"middle\" font-size=\"40\" font-weight=\"bold\" ng-attr-fill=\"{{col()}}\">{{tw.reported_state.aforo || 0}}</text>\n    <text x=\"200\" y=\"128\" text-anchor=\"middle\" font-size=\"12\" fill=\"#78909c\">de {{tw.reported_state.capacidad_max || '-'}} · {{tw.reported_state.porcentaje || 0}}%</text>\n    <text x=\"200\" y=\"72\" text-anchor=\"middle\" font-size=\"10\" fill=\"#d32f2f\" ng-if=\"tw.reported_state.alerta\">AFORO LLENO</text>\n\n    <!-- Radar de entrada -->\n    <text x=\"120\" y=\"160\" text-anchor=\"middle\" font-size=\"10\" fill=\"#546e7a\">RADAR ENTRADA</text>\n    <rect x=\"95\" y=\"166\" width=\"50\" height=\"24\" rx=\"4\" ng-attr-fill=\"{{flashE ? '#ff9800' : '#37474f'}}\"/>\n    <path ng-if=\"flashE\" d=\"M105 160 q15 -14 30 0 M100 154 q20 -22 40 0\" fill=\"none\" stroke=\"#ff9800\" stroke-width=\"2\"/>\n    <text x=\"120\" y=\"204\" text-anchor=\"middle\" font-size=\"10\" fill=\"#78909c\">{{ago(tw.reported_state.nodos.ESP32_entrada.ultimo_evento_ts)}}</text>\n\n    <!-- Radar de salida -->\n    <text x=\"280\" y=\"160\" text-anchor=\"middle\" font-size=\"10\" fill=\"#546e7a\">RADAR SALIDA</text>\n    <rect x=\"255\" y=\"166\" width=\"50\" height=\"24\" rx=\"4\" ng-attr-fill=\"{{flashS ? '#ff9800' : '#37474f'}}\"/>\n    <path ng-if=\"flashS\" d=\"M265 160 q15 -14 30 0 M260 154 q20 -22 40 0\" fill=\"none\" stroke=\"#ff9800\" stroke-width=\"2\"/>\n    <text x=\"280\" y=\"204\" text-anchor=\"middle\" font-size=\"10\" fill=\"#78909c\">{{ago(tw.reported_state.nodos.ESP32_salida.ultimo_evento_ts)}}</text>\n  </svg>\n  <div class=\"tw-kpis\">\n    <span>Entradas: <b>{{tw.reported_state.total_entradas || 0}}</b></span>\n    <span>Salidas: <b>{{tw.reported_state.total_salidas || 0}}</b></span>\n    <span>Sesión: <b>{{tw.reported_state.sesion || 1}}</b></span>\n    <span>Duplicados rechazados: <b>{{tw.reported_state.duplicados_rechazados || 0}}</b></span>\n    <span>Buffer nube: <b>{{tw.reported_state.buffer_nube || 0}}</b></span>\n    <span>Deseado/Reportado: <b>{{tw.desired_state.capacidad_max}}/{{tw.reported_state.capacidad_max}}</b></span>\n    <span>T_apply (Edge): <b>{{tw.t_apply_ms !== null && tw.t_apply_ms !== undefined ? tw.t_apply_ms + ' ms' : '-'}}</b></span>\n    <span>T_conv (Atlas): <b>{{tw.t_conv_ms !== null && tw.t_conv_ms !== undefined ? tw.t_conv_ms + ' ms' : '-'}}</b></span>\n    <span>Modo nube: <b>{{tw.reported_state.modo_nube}}</b></span>\n    <span>Sospechosos: <b>{{tw.reported_state.eventos_sospechosos || 0}}</b> · Descartados: <b>{{tw.reported_state.eventos_descartados || 0}}</b></span>\n    <span>Salidas con aforo 0: <b>{{tw.reported_state.anomalias_salida_cero || 0}}</b></span>\n    <span ng-if=\"tw.reported_state.ultimo_reset_ts\">Último reset: <b>{{tw.reported_state.ultimo_reset_ts | date:'dd/MM HH:mm:ss'}}</b></span>\n  </div>\n</div>\n<script>\n(function (scope) {\n  scope.tw = null; scope.flashE = false; scope.flashS = false; scope.lastTs = null;\n  scope.col = function () {\n    if (!scope.tw) return '#9e9e9e';\n    var p = scope.tw.reported_state.porcentaje || 0;\n    return p >= 100 ? '#d32f2f' : (p >= 70 ? '#f9a825' : '#2e7d32');\n  };\n  scope.syncCol = function () {\n    if (!scope.tw) return '#9e9e9e';\n    var s = scope.tw.sync_status;\n    return s === 'IN_SYNC' ? '#2e7d32' : (s === 'PENDING' ? '#f9a825' : '#ef6c00');\n  };\n  scope.ago = function (ts) {\n    if (!ts) return 'sin eventos';\n    var s = Math.round((Date.now() - ts) / 1000);\n    if (s < 60) return 'hace ' + s + ' s';\n    if (s < 3600) return 'hace ' + Math.floor(s / 60) + ' min';\n    return 'hace ' + Math.floor(s / 3600) + ' h';\n  };\n  scope.$watch('msg', function (msg) {\n    if (!msg || !msg.payload || !msg.payload.reported_state) return;\n    scope.tw = msg.payload;\n    var u = scope.tw.reported_state.ultimo_evento;\n    if (u && u.ts !== scope.lastTs) {\n      var primera = (scope.lastTs === null);\n      scope.lastTs = u.ts;\n      if (!primera) {\n        var k = (u.tipo === 'entrada') ? 'flashE' : 'flashS';\n        scope[k] = true;\n        setTimeout(function () { scope[k] = false; try { scope.$apply(); } catch (e) {} }, 1500);\n      }\n    }\n  });\n  var iv = setInterval(function () { try { scope.$apply(); } catch (e) {} }, 5000);\n  scope.$on('$destroy', function () { clearInterval(iv); });\n})(scope);\n</script>",
+        "storeOutMessages": true,
+        "fwdInMessages": false,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 900,
+        "y": 440,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "19698aadf5b3aba7",
+        "type": "ui_button",
+        "z": "d449180f0d758c81",
+        "name": "Reset Aforo ",
+        "group": "cf22bb3dc5c0dadb",
+        "order": 6,
+        "width": 0,
+        "height": 0,
+        "passthru": false,
+        "label": "Resetear Aforo",
+        "tooltip": "Reinicia los indicadores. El historial se conserva.",
+        "color": "#ffffff",
+        "bgcolor": "#d9534f",
+        "className": "",
+        "icon": "refresh",
+        "payload": "0",
+        "payloadType": "num",
+        "topic": "lab/aforo/reset",
+        "topicType": "msg",
+        "x": 90,
+        "y": 320,
+        "wires": [
+            [
+                "e5482972e0316c84"
+            ]
+        ]
+    },
+    {
+        "id": "e5482972e0316c84",
+        "type": "change",
+        "z": "d449180f0d758c81",
+        "name": "Set Reset (desired_state)",
+        "rules": [
+            {
+                "t": "set",
+                "p": "payload",
+                "pt": "msg",
+                "to": "{\"kind\":\"cmd\",\"cmd\":\"reset\"}",
+                "tot": "json"
+            }
+        ],
+        "action": "",
+        "property": "",
+        "from": "",
+        "to": "",
+        "reg": false,
+        "x": 300,
+        "y": 320,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "f10f043a538249d5",
+        "type": "ui_numeric",
+        "z": "d449180f0d758c81",
+        "name": "Capacidad máxima",
+        "label": "Capacidad máxima (desired_state)",
+        "tooltip": "",
+        "group": "cc2f82afce356e2c",
+        "order": 2,
+        "width": "8",
+        "height": "1",
+        "wrap": false,
+        "passthru": false,
+        "topic": "capacidad",
+        "topicType": "str",
+        "format": "{{value}}",
+        "min": 1,
+        "max": 200,
+        "step": 1,
+        "className": "",
+        "x": 110,
+        "y": 400,
+        "wires": [
+            [
+                "87992e95188cb66c"
+            ]
+        ]
+    },
+    {
+        "id": "87992e95188cb66c",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Comando capacidad",
+        "func": "\nreturn { payload: { kind: 'cmd', cmd: 'capacidad', value: msg.payload } };\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 330,
+        "y": 400,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "4bd6ec78dbfa2a1a",
+        "type": "ui_switch",
+        "z": "d449180f0d758c81",
+        "name": "Simular caída nube",
+        "label": "Simular caída de la nube (Exp. C)",
+        "tooltip": "",
+        "group": "cc2f82afce356e2c",
+        "order": 3,
+        "width": "8",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "nube",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 120,
+        "y": 450,
+        "wires": [
+            [
+                "d107c5ba058caab6"
+            ]
+        ]
+    },
+    {
+        "id": "d107c5ba058caab6",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Estado nube (simulado)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\nglobal.set('nube_caida', msg.payload === true);   // en memoria: al reiniciar Node-RED vuelve a \"nube OK\"\nnode.status({ fill: msg.payload === true ? 'red' : 'green', shape: 'dot', text: msg.payload === true ? 'nube caída (simulada)' : 'nube OK' });\nreturn { payload: { kind: 'refresh' } };\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 330,
+        "y": 450,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "1b31d5358bb5b4de",
+        "type": "inject",
+        "z": "d449180f0d758c81",
+        "name": "Restaurar al arrancar",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "3",
+        "topic": "",
+        "payload": "{\"kind\":\"refresh\"}",
+        "payloadType": "json",
+        "x": 120,
+        "y": 360,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "89dcb918fb95ec85",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Puerta Atlas (buffer si cae)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\nconst caidaNube = () => global.get('nube_caida') === true || global.get('nube_real_caida') === true;\n\n// Puerta hacia Atlas: cuenta los bytes dirigidos a la nube y, si la nube está caída (real o simulada), manda al buffer.\nif (msg.collection === 'registros' || msg.collection === 'agregados') {\n    const st = G('modo_stats', { crudo: { bytes: 0, eventos: 0 }, agregado: { bytes: 0, eventos: 0 } });\n    st[global.get('modo_agregado') === true ? 'agregado' : 'crudo'].bytes += JSON.stringify(msg.payload).length;\n    P('modo_stats', st);\n}\nif (caidaNube()) {\n    let b = G('buffer_nube', []);\n    if (msg.collection === 'twin') b = b.filter(x => x.collection !== 'twin');\n    b.push({ collection: msg.collection, query: msg.query, payload: msg.payload });\n    if (b.length > 5000) b = b.slice(-5000);\n    P('buffer_nube', b);\n    node.status({ fill: 'red', shape: 'ring', text: (global.get('nube_real_caida') === true ? 'NUBE CAÍDA (real)' : 'NUBE CAÍDA (simulada)') + ' · buffer ' + b.length });\n    return null;\n}\nnode.status({ fill: 'green', shape: 'dot', text: 'enviando a Atlas' });\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 860,
+        "y": 520,
+        "wires": [
+            [
+                "2b3aeb14e6b778b2"
+            ]
+        ]
+    },
+    {
+        "id": "2b3aeb14e6b778b2",
+        "type": "mongodb out",
+        "z": "d449180f0d758c81",
+        "mongodb": "180f79d740eedc4e",
+        "name": "MongoDB Atlas - Upsert",
+        "collection": "",
+        "payonly": false,
+        "upsert": true,
+        "multi": false,
+        "operation": "update",
+        "x": 1130,
+        "y": 520,
+        "wires": []
+    },
+    {
+        "id": "2450f221542e6ef3",
+        "type": "catch",
+        "z": "d449180f0d758c81",
+        "name": "Fallo Atlas",
+        "scope": [
+            "2b3aeb14e6b778b2"
+        ],
+        "uncaught": false,
+        "x": 860,
+        "y": 580,
+        "wires": [
+            [
+                "8177618de6ef67a3"
+            ]
+        ]
+    },
+    {
+        "id": "8177618de6ef67a3",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "A buffer persistente",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\n// Falló una escritura en Atlas: va al buffer persistente y se avisa al monitor de la nube\nif (msg.collection && msg.query && msg.payload) {\n    let b = G('buffer_nube', []);\n    if (msg.collection === 'twin') b = b.filter(x => x.collection !== 'twin');\n    b.push({ collection: msg.collection, query: msg.query, payload: msg.payload });\n    if (b.length > 5000) b = b.slice(-5000);\n    P('buffer_nube', b);\n    node.status({ fill: 'red', shape: 'ring', text: 'fallo Atlas · buffer ' + b.length });\n}\nreturn { topic: 'hc_err' };\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1100,
+        "y": 580,
+        "wires": [
+            [
+                "da2771f9102f1072"
+            ]
+        ]
+    },
+    {
+        "id": "6413f3816f236815",
+        "type": "inject",
+        "z": "d449180f0d758c81",
+        "name": "Reenviar buffer c/10 s",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "10",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "5",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 880,
+        "y": 640,
+        "wires": [
+            [
+                "50d0cb5d013ad811"
+            ]
+        ]
+    },
+    {
+        "id": "50d0cb5d013ad811",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Flush store-and-forward",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\nconst caidaNube = () => global.get('nube_caida') === true || global.get('nube_real_caida') === true;\n\nif (caidaNube()) {\n    node.status({ fill: 'red', shape: 'ring', text: 'nube caída · pendiente ' + G('buffer_nube', []).length });\n    return null;\n}\nconst b = G('buffer_nube', []);\nif (!b.length) { node.status({}); return null; }\n\nconst sinTwin = b.filter(x => x.collection !== 'twin');   // el twin se reenvía fresco con el \"refresh\"\nconst lote = sinTwin.splice(0, 25);\nP('buffer_nube', sinTwin);\nnode.status({ fill: 'blue', shape: 'dot', text: 'reenviando ' + lote.length + ' · quedan ' + sinTwin.length });\n\nconst refresh = sinTwin.length === 0 ? { payload: { kind: 'refresh' } } : null;\nreturn [lote, refresh];\n",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1120,
+        "y": 640,
+        "wires": [
+            [
+                "2b3aeb14e6b778b2"
+            ],
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "cffb46eb645c3e55",
+        "type": "inject",
+        "z": "d449180f0d758c81",
+        "name": "Cierre de ventana (cada minuto)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "* * * * *",
+        "once": false,
+        "onceDelay": "10",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 760,
+        "y": 700,
+        "wires": [
+            [
+                "ca3a787ed96ef52e"
+            ]
+        ]
+    },
+    {
+        "id": "ca3a787ed96ef52e",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Agregación 1 min (por minuto del evento)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\nconst hLima = (t) => new Date(t - 5 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 23);\n\n// Agregación por minuto en el Edge. Cada ventana corresponde al minuto en que ocurrieron los eventos\n// y se cierra cuando ese minuto ya terminó (se dispara con cron al segundo 0 de cada minuto).\nconst ahora = Date.now();\nconst actual = Math.floor(ahora / 60000) * 60000;\nconst vb = G('ventanas', {});\nconst modo = global.get('modo_agregado') === true ? 'agregado' : 'crudo';\nconst docs = [], avisos = [];\n\nObject.keys(vb).map(Number).sort().forEach(mk => {\n    if (mk >= actual) return;\n    const w = vb[mk];\n    delete vb[mk];\n    const base = {\n        tipo: 'agregado_1min',\n        minuto_ts: mk,\n        hora: hLima(mk),\n        modo_nube: modo,\n        sesion: G('sesion', 1),\n        entradas: w.entradas,\n        salidas: w.salidas,\n        n_eventos: w.n,\n        eventos_descartados: w.descartados,\n        eventos_sospechosos: w.sospechosos,\n        aforo_fin: w.aforo_fin,\n        aforo_max: w.max_aforo,\n        eventos_por_nodo: w.por_nodo,\n        posible_ruido: w.sospechosos > 0\n    };\n    const bytesAgg = JSON.stringify(base).length;\n    const doc = Object.assign({}, base, {\n        bytes_raw: w.bytes_raw,\n        bytes_agg: bytesAgg,\n        reduccion_estimada: w.bytes_raw > 0 ? Math.round((1 - bytesAgg / w.bytes_raw) * 1000) / 1000 : null\n    });\n    docs.push({ collection: 'agregados', query: { _id: 'AGG-' + mk }, payload: { $set: doc } });\n    if (w.sospechosos > 0) avisos.push({ payload: 'Minuto ' + hLima(mk).substr(11, 5) + ': ' + w.sospechosos + ' eventos sospechosos de ráfaga', topic: 'REGLA EDGE' });\n});\nP('ventanas', vb);\nnode.status(docs.length ? { fill: 'green', shape: 'dot', text: docs.length + ' agregado(s) · ' + hLima(actual).substr(11, 5) } : { text: 'sin ventanas cerradas' });\nreturn [docs.length ? docs : null, avisos.length ? avisos : null];\n",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1100,
+        "y": 700,
+        "wires": [
+            [
+                "89dcb918fb95ec85"
+            ],
+            [
+                "0e0a2fdd9c331d6a"
+            ]
+        ]
+    },
+    {
+        "id": "0e168ec022b37564",
+        "type": "http in",
+        "z": "d449180f0d758c81",
+        "name": "Api Descarga Excel",
+        "url": "/descargar-excel",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 110,
+        "y": 540,
+        "wires": [
+            [
+                "25d1ecf6ad8c03f4"
+            ]
+        ]
+    },
+    {
+        "id": "25d1ecf6ad8c03f4",
+        "type": "mongodb in",
+        "z": "d449180f0d758c81",
+        "mongodb": "180f79d740eedc4e",
+        "name": "Consultar Registros",
+        "collection": "registros",
+        "operation": "find",
+        "x": 350,
+        "y": 540,
+        "wires": [
+            [
+                "d09f1337dd09276f"
+            ]
+        ]
+    },
+    {
+        "id": "d09f1337dd09276f",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Generar Excel",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\nconst q = (v) => { v = (v === undefined || v === null) ? '' : String(v); return /[\",\\n]/.test(v) ? '\"' + v.replace(/\"/g, '\"\"') + '\"' : v; };\nconst iso = (d) => {\n    const t = d.ts_server || d.timestamp;\n    if (typeof t === 'number' && t > 1e12) return new Date(t - 5 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 23);\n    return d.hora_servidor || '';\n};\nconst norm = (d) => ({\n    node_id: d.node_id,\n    secuencia: d.secuencia !== undefined ? d.secuencia : d.seq,\n    tipo_evento: d.tipo_evento || d.event_type || '',\n    distancia_cm: d.distancia_cm !== undefined ? d.distancia_cm : d.distance,\n    energia: d.energia !== undefined ? d.energia : d.energy,\n    hora_servidor: iso(d),\n    aforo_resultante: d.aforo_resultante,\n    sesion: d.sesion,\n    event_id: d.event_id || d._id,\n    sospechoso: d.sospechoso,\n    contado: d.contado,\n    anomalia: d.anomalia\n});\nconst cols = ['node_id', 'secuencia', 'tipo_evento', 'distancia_cm', 'energia', 'hora_servidor', 'aforo_resultante', 'sesion', 'event_id', 'sospechoso', 'contado', 'anomalia'];\n\nlet origen = (Array.isArray(msg.payload) && msg.payload.length && typeof msg.payload[0] === 'object') ? msg.payload : G('historial_csv', []);\nconst rows = origen.map(norm).sort((a, b) => String(a.hora_servidor).localeCompare(String(b.hora_servidor)));\nif (!rows.length) {\n    msg.payload = 'No hay registros disponibles para exportar.';\n    msg.headers = { 'Content-Type': 'text/plain; charset=utf-8' };\n    return msg;\n}\nmsg.payload = '\\uFEFF' + cols.join(',') + '\\n' + rows.map(r => cols.map(c => q(r[c])).join(',')).join('\\n');\nmsg.headers = { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename=\"reporte_aforo_unsa.csv\"' };\nmsg.statusCode = 200;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 560,
+        "y": 540,
+        "wires": [
+            [
+                "d73fb79c23738512"
+            ]
+        ]
+    },
+    {
+        "id": "d73fb79c23738512",
+        "type": "http response",
+        "z": "d449180f0d758c81",
+        "name": "Enviar Archivo Excel",
+        "statusCode": "",
+        "headers": {},
+        "x": 640,
+        "y": 620,
+        "wires": []
+    },
+    {
+        "id": "802b8890ffc761a6",
+        "type": "http in",
+        "z": "d449180f0d758c81",
+        "name": "Exportar CSV",
+        "url": "/descargar-csv",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 600,
+        "wires": [
+            [
+                "b77547868cbd35cb"
+            ]
+        ]
+    },
+    {
+        "id": "6feb2a0571f45d4d",
+        "type": "ui_button",
+        "z": "d449180f0d758c81",
+        "d": true,
+        "name": "Exportar CSV",
+        "group": "cf22bb3dc5c0dadb",
+        "order": 7,
+        "width": 0,
+        "height": 0,
+        "passthru": false,
+        "label": "Descargar Registros (CSV)",
+        "tooltip": "",
+        "color": "#ffffff",
+        "bgcolor": "#0275d8",
+        "className": "",
+        "icon": "download",
+        "payload": "export",
+        "payloadType": "str",
+        "topic": "topic",
+        "topicType": "msg",
+        "x": 140,
+        "y": 660,
+        "wires": [
+            [
+                "b77547868cbd35cb"
+            ]
+        ]
+    },
+    {
+        "id": "b77547868cbd35cb",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Generar CSV",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\nconst q = (v) => { v = (v === undefined || v === null) ? '' : String(v); return /[\",\\n]/.test(v) ? '\"' + v.replace(/\"/g, '\"\"') + '\"' : v; };\nconst iso = (d) => {\n    const t = d.ts_server || d.timestamp;\n    if (typeof t === 'number' && t > 1e12) return new Date(t - 5 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 23);\n    return d.hora_servidor || '';\n};\nconst norm = (d) => ({\n    node_id: d.node_id,\n    secuencia: d.secuencia !== undefined ? d.secuencia : d.seq,\n    tipo_evento: d.tipo_evento || d.event_type || '',\n    distancia_cm: d.distancia_cm !== undefined ? d.distancia_cm : d.distance,\n    energia: d.energia !== undefined ? d.energia : d.energy,\n    hora_servidor: iso(d),\n    aforo_resultante: d.aforo_resultante,\n    sesion: d.sesion,\n    event_id: d.event_id || d._id,\n    sospechoso: d.sospechoso,\n    contado: d.contado,\n    anomalia: d.anomalia\n});\nconst cols = ['node_id', 'secuencia', 'tipo_evento', 'distancia_cm', 'energia', 'hora_servidor', 'aforo_resultante', 'sesion', 'event_id', 'sospechoso', 'contado', 'anomalia'];\n\nconst rows = G('historial_csv', []).map(norm);\nif (!rows.length) {\n    msg.payload = 'No hay registros disponibles para exportar.';\n    msg.headers = { 'Content-Type': 'text/plain; charset=utf-8' };\n    return msg;\n}\nmsg.payload = '\\uFEFF' + cols.join(',') + '\\n' + rows.map(r => cols.map(c => q(r[c])).join(',')).join('\\n');\nmsg.headers = { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename=\"historial_aforo_unsa.csv\"' };\nmsg.statusCode = 200;\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 380,
+        "y": 620,
+        "wires": [
+            [
+                "d73fb79c23738512"
+            ]
+        ]
+    },
+    {
+        "id": "391b47c7b3072e6b",
+        "type": "ui_template",
+        "z": "d449180f0d758c81",
+        "group": "cf22bb3dc5c0dadb",
+        "name": "Descargar Excel",
+        "order": 5,
+        "width": 0,
+        "height": 0,
+        "format": "<div style=\"text-align: center; margin: 6px 0;\">\n  <a href=\"/descargar-excel\" target=\"_self\" style=\"text-decoration: none; width: 100%; display: block;\">\n    <button style=\"width: 100%; background-color: #28a745; color: #ffffff; border: none; padding: 12px 16px; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1);\">\n      <span> Descargar Excel </span>\n    </button>\n  </a>\n</div>",
+        "storeOutMessages": true,
+        "fwdInMessages": true,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 140,
+        "y": 720,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "db75735e5de05ce9",
+        "type": "ui_template",
+        "z": "d449180f0d758c81",
+        "group": "cf22bb3dc5c0dadb",
+        "name": "Descargar Trigger ",
+        "order": 4,
+        "width": 0,
+        "height": 0,
+        "format": "<div style=\"text-align: center; width: 100%;\">\n  <a href=\"/descargar-csv\" target=\"_self\"\n    style=\"display: block; background-color: #0275d8; color: white; text-decoration: none; padding: 12px; border-radius: 4px; font-weight: bold; text-transform: uppercase;\">\n    Descargar Registros (CSV)\n  </a>\n</div>",
+        "storeOutMessages": true,
+        "fwdInMessages": true,
+        "resendOnRefresh": true,
+        "templateScope": "local",
+        "className": "",
+        "x": 380,
+        "y": 720,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "da2771f9102f1072",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Monitor de la nube (caída real)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\n// Monitor de la nube: detecta caídas REALES de Atlas y recuperaciones.\n// El nodo \"mongodb out\" descarta en silencio los mensajes si no ha logrado conectar, y los errores\n// de escritura solo aparecen tras un timeout; por eso se combinan tres señales:\n//   1) estado del nodo mongodb out (nodo \"status\"), 2) errores capturados, 3) ping periódico (count).\nconst ahora = Date.now();\nconst out = [null, null, null];\n\nif (msg.status !== undefined) {\n    global.set('out_conectado', msg.status.fill === 'green');\n} else if (msg.topic === 'hc_err') {\n    global.set('hc_err', true);\n} else if (msg.topic === 'hc_ping' && typeof msg.payload === 'number') {\n    global.set('hc_pend', null);\n    global.set('ping_ok', true);\n    global.set('hc_err', false);\n} else if (msg.topic === 'hc_tick') {\n    const pend = global.get('hc_pend');\n    if (pend && ahora - pend > 4000) global.set('ping_ok', false);   // ping sin respuesta\n    if (!pend) global.set('hc_pend', ahora);\n    out[0] = { topic: 'hc_ping', payload: {} };\n}\n\nconst caido = (global.get('out_conectado') === false) || (global.get('ping_ok') === false) || (global.get('hc_err') === true);\nconst estabaCaido = global.get('nube_real_caida') === true;\n\nif (caido && !estabaCaido) {\n    global.set('nube_real_caida', true);\n    global.set('t_down', ahora);\n    node.status({ fill: 'red', shape: 'dot', text: 'Atlas caído (detectado)' });\n    out[2] = { payload: { kind: 'refresh' } };\n} else if (!caido && estabaCaido) {\n    global.set('nube_real_caida', false);\n    // Reconciliación: se reenvían (upsert idempotente) los eventos ocurridos cerca de la caída,\n    // por si el nodo de Mongo los descartó antes de que se detectara.\n    const t0 = (global.get('t_down') || ahora) - 20000;\n    const modoAgg = global.get('modo_agregado') === true;\n    const evs = G('historial_csv', []).filter(e => e.event_id && e.ts_server >= t0 && (!modoAgg || e.tipo_evento === 'reset')).slice(-500);\n    out[1] = evs.map(e => ({ collection: 'registros', query: { _id: e.event_id }, payload: { $set: JSON.parse(JSON.stringify(e)) } }));\n    out[2] = { payload: { kind: 'refresh' } };\n    node.status({ fill: 'green', shape: 'dot', text: 'Atlas recuperado · reconciliados ' + evs.length });\n} else if (!caido) {\n    node.status({ fill: 'green', shape: 'ring', text: 'Atlas OK' });\n}\nreturn out;\n",
+        "outputs": 3,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1130,
+        "y": 760,
+        "wires": [
+            [
+                "17e9382837759189"
+            ],
+            [
+                "2b3aeb14e6b778b2"
+            ],
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "17e9382837759189",
+        "type": "mongodb in",
+        "z": "d449180f0d758c81",
+        "mongodb": "180f79d740eedc4e",
+        "name": "Ping Atlas",
+        "collection": "twin",
+        "operation": "count",
+        "x": 680,
+        "y": 820,
+        "wires": [
+            [
+                "da2771f9102f1072"
+            ]
+        ]
+    },
+    {
+        "id": "f943d90c3f671b1e",
+        "type": "status",
+        "z": "d449180f0d758c81",
+        "name": "Estado mongodb out",
+        "scope": [
+            "2b3aeb14e6b778b2"
+        ],
+        "x": 630,
+        "y": 860,
+        "wires": [
+            [
+                "da2771f9102f1072"
+            ]
+        ]
+    },
+    {
+        "id": "ff825de38c5c3fb5",
+        "type": "inject",
+        "z": "d449180f0d758c81",
+        "name": "Ping cada 5 s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "5",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "5",
+        "topic": "hc_tick",
+        "payload": "",
+        "payloadType": "date",
+        "x": 720,
+        "y": 760,
+        "wires": [
+            [
+                "da2771f9102f1072"
+            ]
+        ]
+    },
+    {
+        "id": "9e729fcc98f99b13",
+        "type": "inject",
+        "z": "d449180f0d758c81",
+        "name": "Confirmar twin cada 1 s",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "1",
+        "crontab": "",
+        "once": false,
+        "onceDelay": "5",
+        "topic": "conf_tick",
+        "payload": "",
+        "payloadType": "date",
+        "x": 650,
+        "y": 940,
+        "wires": [
+            [
+                "b572797e2de8b8ac"
+            ]
+        ]
+    },
+    {
+        "id": "b572797e2de8b8ac",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Hay comando pendiente?",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\nconst caidaNube = () => global.get('nube_caida') === true || global.get('nube_real_caida') === true;\n\n// Mientras haya un comando pendiente, lee el twin desde Atlas para confirmar la convergencia\nif (G('cmd_pend', null) === null) return null;\nif (caidaNube()) return null;\nreturn { collection: 'twin', payload: { _id: 'LAB_TELECO' }, topic: 'conf' };\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 890,
+        "y": 940,
+        "wires": [
+            [
+                "7e8db4a8087fe077"
+            ]
+        ]
+    },
+    {
+        "id": "7e8db4a8087fe077",
+        "type": "mongodb in",
+        "z": "d449180f0d758c81",
+        "mongodb": "180f79d740eedc4e",
+        "name": "Leer twin de Atlas",
+        "collection": "twin",
+        "operation": "find",
+        "x": 1130,
+        "y": 940,
+        "wires": [
+            [
+                "e4f791660fb8c26f"
+            ]
+        ]
+    },
+    {
+        "id": "e4f791660fb8c26f",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Confirmar twin en nube (T_conv)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\nconst cp = G('cmd_pend', null);\nif (!cp) return null;\nconst d = Array.isArray(msg.payload) ? msg.payload[0] : null;\nif (!d || !d.reported_state) return null;\nconst r = d.reported_state;\nif (r.capacidad_max === cp.cap && r.reset_id === cp.reset_id) {\n    const t = Date.now() - cp.t;\n    P('t_conv_ms', t);\n    P('cmd_pend', null);\n    node.status({ fill: 'green', shape: 'dot', text: 'convergió en ' + t + ' ms' });\n    return { payload: { kind: 'refresh' } };\n}\nnode.status({ fill: 'yellow', shape: 'ring', text: 'esperando confirmación de Atlas' });\nreturn null;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1400,
+        "y": 940,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "199144277e74d003",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Modo envío a la nube",
+        "func": "\nglobal.set('modo_agregado', msg.payload === true);\nnode.status({ fill: msg.payload === true ? 'blue' : 'grey', shape: 'dot', text: msg.payload === true ? 'solo agregados a la nube' : 'eventos crudos + agregados' });\nreturn { payload: { kind: 'refresh' } };\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 330,
+        "y": 500,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "7028ac7a746ba5f5",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Descartar ráfagas",
+        "func": "\nglobal.set('rechazar_ruido', msg.payload === true);\nnode.status({ fill: msg.payload === true ? 'red' : 'grey', shape: 'dot', text: msg.payload === true ? 'se descartan ráfagas' : 'solo se marcan' });\nreturn { payload: { kind: 'refresh' } };\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 330,
+        "y": 550,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ]
+        ]
+    },
+    {
+        "id": "08827a6553c2f448",
+        "type": "ui_switch",
+        "z": "d449180f0d758c81",
+        "name": "Solo agregados a la nube",
+        "label": "Enviar a la nube solo agregados (Exp. A)",
+        "tooltip": "",
+        "group": "cc2f82afce356e2c",
+        "order": 4,
+        "width": "8",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "sw_agg",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 120,
+        "y": 500,
+        "wires": [
+            [
+                "199144277e74d003"
+            ]
+        ]
+    },
+    {
+        "id": "f141ef5223536cd6",
+        "type": "ui_switch",
+        "z": "d449180f0d758c81",
+        "name": "Descartar ráfagas sospechosas",
+        "label": "Descartar ráfagas sospechosas (no contar)",
+        "tooltip": "",
+        "group": "cc2f82afce356e2c",
+        "order": 5,
+        "width": "8",
+        "height": "1",
+        "passthru": false,
+        "decouple": "false",
+        "topic": "sw_ruido",
+        "topicType": "str",
+        "style": "",
+        "onvalue": "true",
+        "onvalueType": "bool",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "false",
+        "offvalueType": "bool",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 120,
+        "y": 550,
+        "wires": [
+            [
+                "7028ac7a746ba5f5"
+            ]
+        ]
+    },
+    {
+        "id": "3ff1210350f02c25",
+        "type": "http in",
+        "z": "d449180f0d758c81",
+        "name": "GET /api/twin",
+        "url": "/api/twin",
+        "method": "get",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 110,
+        "y": 1000,
+        "wires": [
+            [
+                "3cedb8151bb9a13f"
+            ]
+        ]
+    },
+    {
+        "id": "3cedb8151bb9a13f",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "API twin (para Unity)",
+        "func": "const S = 'file';\nconst G = (k, d) => { let v; try { v = global.get(k, S); } catch (e) { v = global.get(k); } return (v === undefined || v === null) ? d : v; };\nconst P = (k, v) => { try { global.set(k, v, S); } catch (e) { global.set(k, v); } };\n\n// Vista compacta del twin para Unity (se arma desde el estado persistente del Edge)\nconst rep = G('reported_state', {}), des = G('desired_state', {}), nodos = G('nodos_estado', {}), tot = G('totales', {});\nconst ult = G('ultimo_evento', null);\nconst cap = rep.capacidad_max || des.capacidad_max || 40;\nconst aforo = G('aforo_neto', 0);\nconst caida = global.get('nube_caida') === true || global.get('nube_real_caida') === true;\nconst buffer = G('buffer_nube', []).length;\nconst pend = G('cmd_pend', null) !== null;\nconst nd = (id) => { const n = nodos[id] || {}; return { ultimo_evento_ts: n.ultimo_evento_ts || 0, seq: n.seq || 0, distancia_cm: n.distancia_cm || 0, energia: n.energia || 0 }; };\n\nmsg.payload = {\n    twin_id: 'LAB_TELECO',\n    server_ts: Date.now(),\n    aforo: aforo,\n    capacidad_max: cap,\n    porcentaje: Math.min(100, Math.round((aforo / cap) * 100)),\n    sync_status: pend ? 'PENDING' : ((caida || buffer > 0) ? 'BUFFERING' : 'IN_SYNC'),\n    sesion: G('sesion', 1),\n    total_entradas: tot.entradas || 0,\n    total_salidas: tot.salidas || 0,\n    alerta: aforo >= cap ? 'AFORO_LLENO' : '',\n    nube_caida: caida,\n    buffer_nube: buffer,\n    nodo_entrada: nd('ESP32_entrada'),\n    nodo_salida: nd('ESP32_salida'),\n    ultimo_tipo: ult ? ult.tipo : '',\n    ultimo_ts: ult ? ult.ts : 0\n};\nmsg.statusCode = 200;\nmsg.headers = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 340,
+        "y": 1000,
+        "wires": [
+            [
+                "8ee9f43e691b5a41"
+            ]
+        ]
+    },
+    {
+        "id": "cdae4775509d6eff",
+        "type": "http in",
+        "z": "d449180f0d758c81",
+        "name": "POST /api/twin/cmd",
+        "url": "/api/twin/cmd",
+        "method": "post",
+        "upload": false,
+        "skipBodyParsing": false,
+        "swaggerDoc": "",
+        "x": 130,
+        "y": 1060,
+        "wires": [
+            [
+                "06d8ed8cb40a4bee"
+            ]
+        ]
+    },
+    {
+        "id": "06d8ed8cb40a4bee",
+        "type": "function",
+        "z": "d449180f0d758c81",
+        "name": "Comando desde Unity",
+        "func": "\n// Comandos desde Unity -> desired_state (los aplica el Engine igual que los botones del dashboard)\nconst cors = { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' };\nconst b = (msg.payload && typeof msg.payload === 'object') ? msg.payload : {};\nlet cmd = null;\nif (b.cmd === 'reset') cmd = { kind: 'cmd', cmd: 'reset' };\nelse if (b.cmd === 'capacidad' && Number(b.value) >= 1 && Number(b.value) <= 500) cmd = { kind: 'cmd', cmd: 'capacidad', value: Number(b.value) };\n\nmsg.headers = cors;\nif (!cmd) { msg.statusCode = 400; msg.payload = { ok: false, error: 'cmd inválido' }; return [null, msg]; }\nmsg.statusCode = 200;\nmsg.payload = { ok: true, cmd: b.cmd, t: Date.now() };\nreturn [{ payload: cmd }, msg];\n",
+        "outputs": 2,
+        "timeout": "",
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 360,
+        "y": 1060,
+        "wires": [
+            [
+                "b5426654d025aa70"
+            ],
+            [
+                "8ee9f43e691b5a41"
+            ]
+        ]
+    },
+    {
+        "id": "8ee9f43e691b5a41",
+        "type": "http response",
+        "z": "d449180f0d758c81",
+        "name": "Respuesta API",
+        "statusCode": "",
+        "headers": {},
+        "x": 600,
+        "y": 1030,
+        "wires": []
+    },
+    {
+        "id": "9839a7b1d2c41d21",
+        "type": "mqtt-broker",
+        "name": "HiveMQ Público",
+        "broker": "broker.hivemq.com",
+        "port": 1883,
+        "clientid": "",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": 4,
+        "keepalive": 60,
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "cf22bb3dc5c0dadb",
+        "type": "ui_group",
+        "name": "MÉTRICAS PRINCIPALES DE SALA",
+        "tab": "7e86079c086f82aa",
+        "order": 1,
+        "disp": true,
+        "width": "8",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "c5a34291fd6253ff",
+        "type": "ui_group",
+        "name": "ANÁLISIS DE TRÁFICO TEMPORAL",
+        "tab": "7e86079c086f82aa",
+        "order": 2,
+        "disp": true,
+        "width": "15",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "cc2f82afce356e2c",
+        "type": "ui_group",
+        "name": "GEMELO DIGITAL",
+        "tab": "7e86079c086f82aa",
+        "order": 3,
+        "disp": true,
+        "width": "8",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "180f79d740eedc4e",
+        "type": "mongodb",
+        "hostname": "TU_CLUSTER.mongodb.net",
+        "topology": "dnscluster",
+        "connectOptions": "retryWrites=true&w=majority",
+        "port": 27017,
+        "db": "AFORO",
+        "name": "MongoDB Atlas"
+    },
+    {
+        "id": "7e86079c086f82aa",
+        "type": "ui_tab",
+        "name": "Control de Aforo - Lab Telecomunicaciones UNSA",
+        "icon": "dashboard",
+        "order": 2,
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "80cb8d76badb5505",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-dashboard": "3.6.6",
+            "node-red-node-mongodb": "0.2.5"
+        }
+    }
+]
