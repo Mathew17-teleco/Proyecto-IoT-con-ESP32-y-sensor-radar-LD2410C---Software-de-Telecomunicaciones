@@ -1,3 +1,42 @@
+# ===== Credenciales y secretos (nunca subir) =====
+secrets.h
+.env
+*.env
+flows_cred.json
+*_cred.json
+
+# ===== Python =====
 __pycache__/
 *.pyc
-secrets.h
+.venv/
+venv/
+
+# ===== Sistema operativo =====
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# ===== Editores =====
+.vscode/
+.idea/
+.vs/
+
+# ===== Unity (solo en la carpeta del proyecto) =====
+/Unity_Gemelo_Digital/[Ll]ibrary/
+/Unity_Gemelo_Digital/[Tt]emp/
+/Unity_Gemelo_Digital/[Oo]bj/
+/Unity_Gemelo_Digital/[Bb]uild/
+/Unity_Gemelo_Digital/[Bb]uilds/
+/Unity_Gemelo_Digital/[Ll]ogs/
+/Unity_Gemelo_Digital/[Uu]serSettings/
+/Unity_Gemelo_Digital/[Mm]emoryCaptures/
+/Unity_Gemelo_Digital/[Rr]ecordings/
+*.csproj
+*.sln
+*.suo
+*.user
+*.pidb
+*.pdb
+*.apk
+*.aab
+*.unitypackage
